@@ -112,6 +112,76 @@ def find_test_data_by_name(
     )
 
 
+def _run_migration_offline(output_dir, extra_args):
+    """Run the migration script against stubbed KFP API responses.
+
+    Two pipelines both have a version named ``v1``, which is the case
+    the pipeline name prefix exists for.
+    """
+    pipelines = [
+        {'pipeline_id': 'p-alpha', 'display_name': 'alpha', 'name': 'alpha'},
+        {'pipeline_id': 'p-beta', 'display_name': 'beta', 'name': 'beta'},
+    ]
+
+    def fake_fetch_pipeline_versions(host, pipeline_id, *args):
+        return [
+            {
+                'pipeline_version_id': f'{pipeline_id}-v1',
+                'name': 'v1',
+                'display_name': 'v1',
+                'pipeline_spec': {'pipelineInfo': {'name': pipeline_id}},
+            }
+        ]
+
+    argv = [
+        'migration.py',
+        '--kfp-server-host',
+        'http://kfp.invalid',
+        '--output',
+        str(output_dir),
+        *extra_args,
+    ]
+    with (
+        patch('sys.argv', argv),
+        patch('migration.fetch_pipelines', return_value=pipelines),
+        patch(
+            'migration.fetch_pipeline_versions',
+            side_effect=fake_fetch_pipeline_versions,
+        ),
+    ):
+        migrate()
+
+    migration_objects = parse_yaml_files_to_objects(output_dir)
+    return {
+        name: sorted(
+            v.get_name()
+            for v in migration_objects.get_pipeline_versions_by_pipeline_name(
+                name
+            )
+        )
+        for name in ('alpha', 'beta')
+    }
+
+
+def test_migration_prefixes_version_names_by_default(tmp_path):
+    """Version names get the pipeline name prefix unless it is disabled."""
+    version_names_by_pipeline = _run_migration_offline(tmp_path, [])
+
+    assert version_names_by_pipeline == {
+        'alpha': ['alpha-v1'],
+        'beta': ['beta-v1'],
+    }
+
+
+def test_migration_no_pipeline_name_prefix_keeps_version_names(tmp_path):
+    """--no-pipeline-name-prefix exports version names unchanged."""
+    version_names_by_pipeline = _run_migration_offline(
+        tmp_path, ['--no-pipeline-name-prefix']
+    )
+
+    assert version_names_by_pipeline == {'alpha': ['v1'], 'beta': ['v1']}
+
+
 def test_migration_single_pipeline_single_version(test_data, run_migration):
     """Test migration of a single pipeline with single version.
 
@@ -166,7 +236,9 @@ def test_migration_single_pipeline_single_version(test_data, run_migration):
                 match = original
                 break
         if match:
-            assert mv.get_name() == getattr(match, 'display_name', None)
+            assert mv.get_name() == (
+                f'{mv.get_pipeline_name()}-{getattr(match, "display_name", None)}'
+            )
             assert mv.get_original_id() == getattr(
                 match, 'pipeline_version_id', None
             )
@@ -224,7 +296,9 @@ def test_migration_single_pipeline_multiple_versions(test_data, run_migration):
                 match = original
                 break
         if match:
-            assert mv.get_name() == getattr(match, 'display_name', None)
+            assert mv.get_name() == (
+                f'{mv.get_pipeline_name()}-{getattr(match, "display_name", None)}'
+            )
             assert mv.get_original_id() == getattr(
                 match, 'pipeline_version_id', None
             )
@@ -304,7 +378,9 @@ def test_migration_multiple_pipelines_multiple_versions(
                 match = original
                 break
         if match:
-            assert mv.get_name() == getattr(match, 'display_name', None)
+            assert mv.get_name() == (
+                f'{mv.get_pipeline_name()}-{getattr(match, "display_name", None)}'
+            )
             assert mv.get_original_id() == getattr(
                 match, 'pipeline_version_id', None
             )

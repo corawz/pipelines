@@ -280,7 +280,10 @@ def migrate():
                 args.batch_size,
             )
             pipeline_name, k8s_objs = convert_to_k8s_format(
-                pipeline, versions, args.no_pipeline_name_prefix, args.namespace
+                pipeline,
+                versions,
+                not args.no_pipeline_name_prefix,
+                args.namespace,
             )
             all_objects.extend(k8s_objs)
             write_pipeline_yaml(pipeline_name, k8s_objs, args.output)
